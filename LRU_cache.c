@@ -7,8 +7,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
 #define DATA_LEN 100
-#define SIZE 1009
+#define HASH_BUCKETS 1009
+#define MAX_LINE 150
 
 typedef struct Node{
     int key;
@@ -22,11 +24,11 @@ typedef struct LRUCache{
     int capacity;
     int count;
     Node* head , *tail;
-    Node* hashmap[SIZE];
+    Node* hashmap[HASH_BUCKETS];
 } LRUCache;
 
 int hash(int key){
-    return (unsigned int)key % SIZE;
+    return (unsigned int)key % HASH_BUCKETS;
 }
 
 Node* searchKey(LRUCache* cache , int key){
@@ -68,7 +70,7 @@ LRUCache* createCache(int capacity){
     cache->count = 0;
     cache->head = NULL;
     cache->tail = NULL;
-    for(int i = 0 ; i < SIZE ; i++) cache->hashmap[i] = NULL;
+    for(int i = 0 ; i < HASH_BUCKETS ; i++) cache->hashmap[i] = NULL;
     return cache;
 }
 
@@ -90,7 +92,7 @@ void insertFront(LRUCache* cache , Node* node){
 }
 
 void moveFront(LRUCache* cache , Node* node){
-    if(!cache->head) return;
+    if(node == cache->head) return;
     removeNode(cache , node);
     insertFront(cache , node);
 }
@@ -103,13 +105,26 @@ char* get(LRUCache* cache , int key){
 }
 
 void put(LRUCache* cache , int key , const char* value){
-    if(!value || strlen(value) >= DATA_LEN) return;
+    if(!value || strlen(value) >= DATA_LEN){
+        printf("Data too long.\n");
+        return;
+    }
     Node* node = searchKey(cache , key);
     if(node){
         strcpy(node->data , value);
         moveFront(cache , node);
         return;
     }
+    node = malloc(sizeof(Node));
+    if(!node){
+        printf("Dynamic memory allocation failed.\n");
+        return;
+    }
+    node->key = key;
+    strcpy(node->data , value);
+    node->prev = NULL;
+    node->next = NULL;
+    node->hashNext = NULL;
     if(cache->count == cache->capacity){
         Node* temp = cache->tail;
         deleteHash(cache , temp->key);
@@ -117,19 +132,13 @@ void put(LRUCache* cache , int key , const char* value){
         free(temp);
         cache->count--;
     }
-    node = malloc(sizeof(Node));
-    if(!node) return;
-    node->key = key;
-    strcpy(node->data , value);
-    node->prev = NULL;
-    node->next = NULL;
-    node->hashNext = NULL;
     insertFront(cache , node);
     insertHash(cache , node);
     cache->count++;
 }
 
 void freeLRU(LRUCache* cache){
+    if(!cache) return;
     Node* temp = cache->head;
     while(temp != NULL){
         Node* next = temp->next;
@@ -139,40 +148,78 @@ void freeLRU(LRUCache* cache){
     free(cache);
 }
 
-void getLine(char str[] , int size){
-    fgets(str , size , stdin);
-    str[strcspn(str , "\n")] = '\0';
+int getLine(char str[] , int size){
+    if(fgets(str , size , stdin) == NULL)   return 0;
+    char *newline = strchr(str , '\n');
+    if(newline){
+        *newline = '\0';
+        return 1;
+    }
+    int ch = getchar();
+    if(ch == EOF || ch == '\n') return 1;
+    while((ch = getchar()) != '\n' && ch != EOF){}
+    printf("Input too long.\n");
+    return -1;
+}
+
+static int onlySpace(const char *s){
+    while(*s){
+        if(*s != ' ' && *s != '\t') return 0;
+        s++;
+    }
+    return 1;
 }
 
 int main(){
     LRUCache* cache = NULL;
-    char line[150];
+    char line[MAX_LINE];
     char command[20];
-    char data[DATA_LEN];
-    int capacity , key;
+    char data[MAX_LINE];
+    int capacity , key , status , consumed;
     while(1){
-        getLine(line , sizeof(line));
+        status = getLine(line , sizeof(line));
+        if(status == 0) break;
+        if(status == -1) continue;
         if(sscanf(line , "%19s" , command) != 1)    continue;
         if(strcmp(command , "createCache") == 0){
-            if(sscanf(line , "%*s %d" , &capacity) != 1)    continue;
-            if(cache) freeLRU(cache);
-            cache = createCache(capacity);
-            if(!cache){
+            consumed = 0;
+            if(sscanf(line , "%*s %d%n" , &capacity , &consumed) != 1 || !onlySpace(line + consumed)){
+                printf("Usage: createcache <capacity>.\n");
+                continue;
+            }
+            LRUCache *newcache = createCache(capacity);
+            if(!newcache){
                 printf("Invalid capacity.\n");
-                return 1;
+                continue;
             }
+            if(cache)   freeLRU(cache);
+            cache = newcache;
+            printf("Cache created successfully.\n");
         }else if (strcmp(command, "put") == 0){
-            if (sscanf(line, "%*s %d %99s", &key , data) != 2)  continue;
-            if (cache != NULL)  put(cache, key, data);
-        }else if (strcmp(command, "get") == 0){
-            if (sscanf(line, "%*s %d", &key) != 1)  continue;
-            if (cache != NULL){
-                char* result = get(cache, key);
-                printf("%s\n" , result != NULL ? result : "NULL");
+            consumed = 0;
+            if (sscanf(line, "%*s %d %149s%n", &key , data , &consumed) != 2 || !onlySpace(line + consumed)){
+                printf("Usage: put <key> <value>\n");
+                continue;
             }
-            else    printf("NULL\n");
+            if(!cache){
+                printf("Create cache first.\n");
+                continue;
+            }
+            put(cache, key, data);
+        }else if (strcmp(command, "get") == 0){
+            consumed = 0;
+            if (sscanf(line, "%*s %d%n", &key , &consumed) != 1 || !onlySpace(line + consumed)){
+                printf("Usage: get <key>\n");
+                continue;
+            }
+            if (cache == NULL){
+                printf("Create cache first.\n");
+                continue;
+            }
+            char* result = get(cache, key);
+            printf("%s\n" , result != NULL ? result : "NULL");
         }else if (strcmp(command, "exit") == 0) break;
-        else printf("Invalid Commands.\n");
+        else printf("Invalid Command.\n");
     }
     if(cache)   freeLRU(cache);
     return 0; 

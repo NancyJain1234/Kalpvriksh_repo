@@ -9,6 +9,9 @@
 #include<string.h>
 #define NAME_SIZE 50
 #define LINE_SIZE 200
+#define MAX_PROCESSES 100
+#define MAX_KILL_EVENTS 100
+#define HASH_FACTOR 2
 
 typedef enum{
     READY , RUNNING , WAITING , TERMINATED 
@@ -105,7 +108,6 @@ void enqueue(Queue *q , PCB *p){
 
 PCB* dequeue(Queue *q){
     if(isEmpty(q)){
-        printf("Queue empty.\n");
         return NULL;
     }
     QueueNode *temp = q->front;
@@ -150,7 +152,7 @@ HashMap map;
 Queue ready , waiting , terminated;
 int n = 0 , k = 0;
 
-void terminateProcess(PCB *p , Queue* terminated , int time , int killed){
+void terminateProcess(PCB *p , int time , int killed){
     if(p->state == TERMINATED) return;
     if(p->state == WAITING && !p->io_done){
         p->io_used = time - p->io_begin_time;
@@ -162,25 +164,25 @@ void terminateProcess(PCB *p , Queue* terminated , int time , int killed){
     p->completion = time;
     p->turnaround = time;
     p->waiting = p->turnaround - p->executed - p->io_used;
-    enqueue(terminated , p);
+    enqueue(&terminated , p);
     printf("[TIME %d] PID %d (%s) %s\n", time, p->pid, p->name, killed ? "KILLED" : "COMPLETED");
 }
 
-void completeIO(Queue *waiting , Queue* ready , int time){
-    QueueNode *current = waiting->front;
+void completeIO(int time){
+    QueueNode *current = waiting.front;
     QueueNode *prev = NULL;
     while(current){
         PCB *p = current->process;
         QueueNode *next = current->next;
         if(p->io_end_time <= time){
-            if(!prev) waiting->front = next;
+            if(!prev) waiting.front = next;
             else prev->next = next;
-            if(current == waiting->rear) waiting->rear = prev;
+            if(current == waiting.rear) waiting.rear = prev;
             free(current);
             p->io_done = 1;
             p->io_used = p->io_duration;
             p->state = READY;
-            enqueue(ready , p);
+            enqueue(&ready , p);
             printf("[TIME %d] PID %d (%s) I/O COMPLETED\n", time, p->pid, p->name);
         }else{
             prev = current;
@@ -193,7 +195,7 @@ int readLine(char *buf , int size){
     if(fgets(buf , size , stdin) == NULL) return 0;
     if(strchr(buf , '\n') == NULL){
         int ch;
-        while((ch = getchar()) == '\n' && ch != EOF){}
+        while((ch = getchar()) != '\n' && ch != EOF){}
     }
     return 1;
 }
@@ -211,13 +213,13 @@ void inputProcesses(){
     char line[LINE_SIZE];
     printf("Enter number of processes: ");
     n = readInt();
-    if(n <= 0 || n > 100){
+    if(n <= 0 || n > MAX_PROCESSES){
         printf("Invalid number of processes.\n");
         exit(1);
     }
     processes = calloc(n , sizeof(PCB));
     if(!processes) exit(1);
-    initHashMap(&map , 2*n + 1);
+    initHashMap(&map , HASH_FACTOR * n + 1);
     printf("\nEnter process details:\n");
     printf("Name PID CPU_Burst IO_Start IO_Duration\n\n");
     for(int i = 0 ; i < n ; i++){
@@ -256,7 +258,7 @@ void inputkillEvents(){
     char line[LINE_SIZE];
     printf("\nEnter number of kill events: ");
     k = readInt();
-    if(k < 0 || k > 100){
+    if(k < 0 || k > MAX_KILL_EVENTS){
         printf("Invalid number of kill events.\n");
         exit(1);
     }
@@ -288,23 +290,24 @@ void simulateFCFS(){
             if(running == p) running = NULL;
             removeProcess(&ready, p->pid);
             removeProcess(&waiting, p->pid);
-            terminateProcess(p, &terminated, time, 1);
+            terminateProcess(p, time, 1);
             active--;
         }
-        completeIO(&waiting, &ready, time);
+        completeIO(time);
         if(running == NULL){
             running = dequeue(&ready);
             if(running != NULL){
                 running->state = RUNNING;
                 printf("[TIME %d] PID %d RUNNING\n", time, running->pid);
             }
-        }if(running != NULL){
+        }
+        if(running != NULL){
             PCB *p = running;
             p->executed++;
             printf("[TIME %d-%d] CPU: PID %d, %d/%d\n", time, time + 1, p->pid, p->executed, p->burst);
             if(p->executed >= p->burst){
                 running = NULL;
-                terminateProcess(p, &terminated, time + 1, 0);
+                terminateProcess(p, time + 1, 0);
                 active--;
             }
             else if(!p->io_done && p->io_duration > 0 && p->executed == p->io_start){
@@ -320,10 +323,19 @@ void simulateFCFS(){
 }
 
 void display(){
-    printf("\n%-8s %-15s %-8s %-8s %-12s %-12s %-10s\n" , "PID", "NAME", "CPU", "IO", "COMPLETION", "TURNAROUND", "WAITING");
-    PCB *p;
-    while((p = dequeue(&terminated)) != NULL){
-        printf("%-8d %-15s %-8d %-8d %-12d %-12d %-10d\n", p->pid, p->name, p->burst, p->io_used, p->completion, p->turnaround, p->waiting);
+    printf("\n%-8s %-15s %-8s %-8s %-18s %-12s %-12s %-10s\n", "PID", "NAME", "CPU", "IO", "STATUS", "COMPLETION", "TURNAROUND", "WAITING");
+    for(int i = 0; i < n; i++){       
+        PCB *p = &processes[i];
+        if(p->killed){
+            char status[32];
+            snprintf(status, sizeof(status), "KILLED at %d", p->completion);
+            printf("%-8d %-15s %-8d %-8d %-18s %-12s %-12s %-10s\n",
+                   p->pid, p->name, p->burst, p->io_used, status, "-", "-", "-");
+        }else{
+            printf("%-8d %-15s %-8d %-8d %-18s %-12d %-12d %-10d\n",
+                   p->pid, p->name, p->burst, p->io_used, "COMPLETED",
+                   p->completion, p->turnaround, p->waiting);
+        }
     }
 }
 
